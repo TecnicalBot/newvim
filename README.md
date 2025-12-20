@@ -10,3 +10,9 @@ Built with Rust and RataTui.
 - Copy/paste
 - Undo/Redo
 - Syntax Highlight
+
+## Usage
+
+```
+./newvim --help
+```
