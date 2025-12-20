@@ -19,6 +19,11 @@ pub enum InputMode {
 }
 
 impl App {
+    pub fn with_file(path: &str) -> io::Result<Self> {
+        let mut app = App::default();
+        app.editor.load_file(path)?;
+        Ok(app)
+    }
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
         loop {
             let size = terminal.size()?;
@@ -35,6 +40,13 @@ impl App {
                         KeyCode::Char('q') => return Ok(()),
                         KeyCode::Char('c') if key.modifiers == KeyModifiers::ALT => {
                             self.editor.copy_selection();
+                        }
+                        KeyCode::Char('s') if key.modifiers == KeyModifiers::ALT => {
+                            if let Some(path) = &self.editor.file_path {
+                                if let Err(e) = self.editor.save_file(path) {
+                                    eprintln!("Error saving file: {}", e);
+                                }
+                            }
                         }
                         KeyCode::Char('p') if key.modifiers == KeyModifiers::ALT => {
                             self.editor.paste_clipboard();
@@ -53,7 +65,9 @@ impl App {
                     },
 
                     InputMode::Editing => match key.code {
-                        KeyCode::Char(c) => self.editor.insert_char(c),
+                        KeyCode::Char(c) => {
+                            self.editor.insert_char(c);
+                        }
                         KeyCode::Enter => self.editor.insert_newline(),
                         KeyCode::Backspace if key.modifiers == KeyModifiers::ALT => {
                             self.editor.delete_prev_word();

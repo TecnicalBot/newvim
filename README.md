@@ -9,8 +9,4 @@ Built with Rust and RataTui.
 - Can edit text (ofcourse)
 - Copy/paste
 - Undo/Redo
-
-## ToDo
-
-- [ ] File loading
-- [ ] Syntax highlighting
+- Syntax Highlight

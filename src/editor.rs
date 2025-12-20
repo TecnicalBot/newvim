@@ -1,7 +1,13 @@
 use crate::app::InputMode;
 use arboard::Clipboard;
 use std::fmt;
+use std::fs;
+use std::fs::File;
+use std::io;
+use std::io::Write;
 use std::ops::Range;
+use std::path::Path;
+use tree_sitter::Parser;
 
 pub struct Editor {
     pub mode: InputMode,
@@ -14,6 +20,9 @@ pub struct Editor {
     pub hscroll: usize,
     pub vscroll: usize,
     pub view_width: usize,
+    pub parser: tree_sitter::Parser,
+    pub syntax_tree: Option<tree_sitter::Tree>,
+    pub file_path: Option<String>,
     pub view_height: usize,
 }
 
@@ -37,6 +46,8 @@ impl fmt::Debug for Editor {
 
 impl Default for Editor {
     fn default() -> Self {
+        let mut parser = Parser::new();
+        parser.set_language(&tree_sitter_rust::language()).unwrap();
         Self {
             mode: InputMode::Normal,
             lines: vec![String::new()],
@@ -48,7 +59,10 @@ impl Default for Editor {
             clipboard: Clipboard::new().ok(),
             vscroll: 0,
             view_width: 0,
+            file_path: None,
             view_height: 0,
+            parser,
+            syntax_tree: None,
         }
     }
 }
@@ -72,6 +86,7 @@ impl Editor {
         self.lines[self.row].insert(self.col, c);
         self.col += 1;
         self.adjust_scroll();
+        self.parse_syntax();
     }
 
     pub fn insert_newline(&mut self) {
@@ -80,6 +95,7 @@ impl Editor {
         self.row += 1;
         self.col = 0;
         self.adjust_scroll();
+        self.parse_syntax();
     }
 
     pub fn copy_selection(&mut self) {
@@ -164,6 +180,7 @@ impl Editor {
             self.lines[self.row].push_str(&removed);
         }
         self.adjust_scroll();
+        self.parse_syntax();
     }
 
     pub fn delete_prev_word(&mut self) {
@@ -188,6 +205,7 @@ impl Editor {
         line.replace_range(idx..self.col, "");
         self.col = idx;
         self.adjust_scroll();
+        self.parse_syntax();
     }
 
     pub fn move_left(&mut self) {
@@ -241,5 +259,53 @@ impl Editor {
         } else if self.row >= self.vscroll + h {
             self.vscroll = self.row - h + 1;
         }
+    }
+
+    pub fn load_file<P: AsRef<Path>>(&mut self, path: P) -> io::Result<()> {
+        let contents = fs::read_to_string(&path)?;
+
+        self.lines = contents
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect();
+
+        if self.lines.is_empty() {
+            self.lines.push(String::new());
+        }
+
+        self.row = 0;
+        self.col = 0;
+        self.hscroll = 0;
+        self.vscroll = 0;
+        self.selected = None;
+        self.undo_store.clear();
+        self.file_path = Some(path.as_ref().to_string_lossy().to_string());
+
+        Ok(())
+    }
+
+    pub fn save_file<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
+        let mut file = File::create(path)?;
+        for line in &self.lines {
+            writeln!(file, "{}", line)?;
+        }
+        Ok(())
+    }
+    pub fn save(&self) -> io::Result<()> {
+        if let Some(path) = &self.file_path {
+            self.save_file(path)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::Other,
+                "No file path specified",
+            ))
+        }
+    }
+
+    pub fn parse_syntax(&mut self) {
+        let source = self.lines.join("\n");
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_rust::language()).unwrap();
+        self.syntax_tree = parser.parse(&source, None);
     }
 }

@@ -37,9 +37,16 @@ fn render_help(frame: &mut Frame, area: Rect, mode: InputMode) {
     let bar = Paragraph::new(line).style(Style::default().bg(Color::White).fg(Color::Black));
     frame.render_widget(bar, area);
 }
-
 fn render_editor(frame: &mut Frame, area: Rect, app: &App) {
     let editor = &app.editor;
+
+    // Join source once (Tree-sitter works on full text)
+    let source = editor.lines.join("\n");
+    let highlights = if let Some(tree) = &editor.syntax_tree {
+        crate::syntax::highlights(tree, &source)
+    } else {
+        Vec::new()
+    };
 
     let vstart = editor.vscroll;
     let vend = (vstart + editor.view_height).min(editor.lines.len());
@@ -49,55 +56,71 @@ fn render_editor(frame: &mut Frame, area: Rect, app: &App) {
     let gutter_area = areas[0];
     let text_area = areas[1];
 
-    // --- Line number gutter ---
+    // ---------- Line number gutter ----------
     let mut numbers = Vec::new();
     for i in vstart..vend {
         let mut style = Style::default().fg(Color::DarkGray);
 
-        // Highlight current line number
         if i == editor.row {
             style = style.bg(Color::Blue).fg(Color::White);
         }
 
         numbers.push(Line::from(Span::styled(format!("{:>4} ", i + 1), style)));
     }
-    let gutter = Paragraph::new(numbers);
-    frame.render_widget(gutter, gutter_area);
 
-    // --- Text area ---
+    frame.render_widget(Paragraph::new(numbers), gutter_area);
+
+    // ---------- Text area ----------
     let mut visible = Vec::new();
+
     for (line_idx, line) in editor.lines[vstart..vend].iter().enumerate() {
         let chars: Vec<char> = line.chars().collect();
         let hstart = editor.hscroll.min(chars.len());
         let hend = (hstart + editor.view_width).min(chars.len());
 
+        // Compute byte offset where this line starts
+        let line_start_byte: usize = editor.lines[..vstart + line_idx]
+            .iter()
+            .map(|l| l.len() + 1) // + '\n'
+            .sum();
+
         let mut spans = Vec::new();
+        let mut byte_offset_in_line = 0;
 
-        for i in hstart..hend {
-            let ch = chars[i];
-            let mut style = Style::default();
+        for (i, ch) in chars.iter().enumerate() {
+            let ch_len = ch.len_utf8();
 
-            // Highlight selection for current line
-            if let Some(sel) = &editor.selected {
-                if line_idx + vstart == editor.row && sel.contains(&i) {
-                    style = style.bg(Color::Blue).fg(Color::White);
+            if i >= hstart && i < hend {
+                let char_byte = line_start_byte + byte_offset_in_line;
+
+                // Tree-sitter style
+                let mut style = highlights
+                    .iter()
+                    .find(|h| char_byte >= h.start && char_byte < h.end)
+                    .map(|h| h.style)
+                    .unwrap_or_default();
+
+                // Selection overrides syntax highlight
+                if let Some(sel) = &editor.selected {
+                    if line_idx + vstart == editor.row && sel.contains(&i) {
+                        style = style.bg(Color::Blue).fg(Color::White);
+                    }
                 }
+
+                spans.push(Span::styled(ch.to_string(), style));
             }
 
-            spans.push(Span::styled(ch.to_string(), style));
+            byte_offset_in_line += ch_len;
         }
 
         visible.push(Line::from(spans));
     }
 
-    let para = Paragraph::new(visible).style(match editor.mode {
-        InputMode::Normal => Style::default(),
-        InputMode::Editing => Style::default().fg(Color::Yellow),
-    });
+    let para = Paragraph::new(visible);
 
     frame.render_widget(para, text_area);
 
-    // --- Cursor position ---
+    // ---------- Cursor ----------
     if editor.mode == InputMode::Editing {
         frame.set_cursor_position((
             text_area.x + editor.col.saturating_sub(editor.hscroll) as u16,
